@@ -1,3 +1,32 @@
-{
-    "output": true
-}
+[
+  {
+    "id": "1",
+    "title": "Stargazing at the Park",
+    "date": "2025-09-25",
+    "description": "Bring a blanket, some snacks, and enjoy a night under the stars."
+  },
+  {
+    "id": "2",
+    "title": "Cooking Class Together",
+    "date": "2025-09-28",
+    "description": "Sign up for an Italian cooking class and learn how to make pasta from scratch."
+  },
+  {
+    "id": "3",
+    "title": "Museum & Coffee",
+    "date": "2025-09-30",
+    "description": "Explore the art museum, then grab lattes and discuss your favorite pieces."
+  },
+  {
+    "id": "4",
+    "title": "Weekend Road Trip",
+    "date": "2025-10-05",
+    "description": "Pick a nearby city and spend the weekend exploring shops, food, and hidden gems."
+  },
+  {
+    "id": "5",
+    "title": "Board Game Night",
+    "date": "2025-10-12",
+    "description": "Stay in, order pizza, and have a fun night of strategy and laughter."
+  }
+]
