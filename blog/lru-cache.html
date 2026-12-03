@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Learning an LRU cache the hard way — bestows.org</title>
+<style>
+body { font-family: "Avenir Next Regular", "Helvetica Neue", Helvetica, Arial, sans-serif; color: #4A4A4A; background-color: #FDFDFD; margin: 0; }
+.container { max-width: 960px; margin-left: auto; margin-right: auto; padding: 0 20px; }
+.main-column { max-width: 640px; margin: auto; }
+h1 { font-family: "Avenir Next Bold", "Helvetica Neue", Helvetica, Arial, sans-serif; line-height: 48px; font-size: 36px; margin: 24px 0; }
+h2 { font-size: 24px; line-height: 32px; margin: 36px 0 12px; }
+p, li { font-size: 18px; line-height: 28px; margin: 16px 0; }
+pre { background: #f4f4f4; padding: 16px; overflow-x: auto; font-size: 14px; line-height: 20px; }
+code { font-size: 16px; }
+a { color: inherit; }
+.note { font-size: 16px; color: #777; }
+</style>
+</head>
+<body>
+<main class="container"><div class="main-column">
+<p class="note">Draft — not linked from the home page yet.</p>
+<h1>Learning an LRU cache the hard way</h1>
+<p>I am a senior iOS engineer. I ship apps, I review architecture, I mentor people. And in November 2026 I sat down for a 45-minute mock technical interview, was asked to build a least-recently-used (LRU) cache in Swift, and after 34 minutes of coding I had no working solution.</p>
+<p>This is the story of what happened next — the rebuild, the mistakes I kept making, and the patterns that finally stuck. It is not a polished write-up of a finished answer. It is the messy middle, which is where most of the learning actually happened.</p>
+<h2>The problem</h2>
+<p>Build a generic, capacity-bounded, in-memory cache:</p>
+<pre><code>final class LRUCache&lt;Key: Hashable, Value&gt; {
+    init(capacity: Int)
+    func value(for key: Key) -&gt; Value?
+    func set(_ value: Value, for key: Key)
+    func removeValue(for key: Key)
+    var count: Int { get }
+}</code></pre>
+<p>Inserting beyond capacity evicts the least recently used entry. Both getting and setting count as a use — they make that entry most recently used. All operations should be O(1). And it should be safe to call from multiple threads.</p>
+<p>Capacity 2, for example: set A=1, B=2, get A, set C=3 — B is evicted, not A, because A was just used.</p>
+<h2>The design, once I stopped and derived it</h2>
+<p>The first mock went wrong partly because I started coding before the design was locked. The second time round, I derived it from first principles and then rebuilt it from scratch:</p>
+<ul>
+<li>A dictionary, key to node, for O(1) lookup.</li>
+<li>A doubly-linked list for order. Head is most-recent, tail is least-recent. Evict from the tail only.</li>
+<li>Each node carries its key as well as its value — that turns out to matter, as below.</li>
+<li>One remove helper and one insert-at-head helper, reused by <code>set</code>, <code>value(for:)</code> and <code>removeValue(for:)</code>.</li>
+<li>Capacity of zero or less: a failable initialiser, <code>init?(capacity:)</code>, returning nil.</li>
+</ul>
+<p>A dictionary on its own cannot do this: it has no order, so you cannot find the least recently used entry in O(1). An array on its own cannot do it either: moving an entry to the front is O(n). The dictionary plus the list together are the whole trick.</p>
+<h2>Stumble 1: which way does the list point?</h2>
+<p>This confused me more than anything else, and it kept coming back.</p>
+<p>Head-to-tail, the list runs C, B, A — newest to oldest. So to walk from C to B to A you use <code>next</code>. That means, in this ordering, <code>next</code> walks towards older entries, and <code>prev</code> walks towards newer ones.</p>
+<p>That feels backwards, because in time the entries happened A, then B, then C. The list runs backwards in time. “Previous” means earlier in list order, not earlier in time. Once I said that out loud, the head and tail cases in <code>remove</code> stopped getting swapped.</p>
+<p>Head = most-recent, tail = least-recent, move to head, evict from tail — that is also the standard convention in write-ups, so an interviewer recognises it instantly. A flipped version would work if stated clearly, but it costs time justifying a non-standard choice.</p>
+<h2>Stumble 2: the node has to carry its key</h2>
+<p>In the first mock, my node only held a value. That breaks eviction.</p>
+<p>Eviction starts from the tail node. You have a node, and you need to remove its entry from the dictionary — but the dictionary only goes key to node, not node to key. If the node does not know its own key, you cannot write <code>nodes.removeValue(forKey: tail.key)</code> without an O(n) search, or leaving a stale entry behind.</p>
+<p>So the node is <code>final class Node&lt;Key, Value&gt;</code> with a <code>let key</code>, a <code>var value</code>, and <code>next</code> / <code>prev</code> pointers. A class, not a struct, because the dictionary and the list have to point at the same node.</p>
+<h2>Stumble 3: the helpers are list-only</h2>
+<p>This was the rule I kept breaking. <code>remove</code> and <code>insertAtHead</code> only touch the list — head, tail, and the neighbours. They do not touch the dictionary, and they do not change <code>count</code>.</p>
+<p>That matters because <code>remove</code> is reused for move-to-head: in <code>value(for:)</code> and in <code>set</code> for an existing key, you unlink the node and reinsert it at the head, and the dictionary entry must stay. A real deletion is two steps, done by the caller: unlink from the list, plus remove the dictionary entry. That is what <code>removeValue(for:)</code> and eviction do on top.</p>
+<p>In the rebuild I added a guard to <code>remove</code> that checked the dictionary first. It was wrong: <code>remove</code> is private, and it is only ever called with a node already in the list, so the guard protected nothing and would silently hide the list and dictionary drifting apart. With the guard gone, <code>remove</code> was correct first time.</p>
+<h2>Stumble 4: the insert-at-head fall-through</h2>
+<p>My first <code>insertAtHead</code> checked for an empty list, set head and tail to the new node — and then fell straight through into the populated-list code, with no else or return. A single node ended up pointing to itself both ways: <code>A.prev = A</code>, <code>A.next = A</code>.</p>
+<p>I also kept putting dictionary and count work inside the helper, and checking emptiness with <code>nodes.count == 0</code> instead of <code>head == nil</code>. The fix was the list-only rule again: check <code>head == nil &amp;&amp; tail == nil</code> for the empty case, else link the old head, and leave the dictionary and count to the public methods.</p>
+<p>I also added a detach step at the top — <code>node.next = nil; node.prev = nil</code> — so the helper does not depend on the caller having detached the node. In this flow it is not strictly necessary, since every node arrives fresh or just out of <code>remove</code>, but it is cheap insurance.</p>
+<h2>Stumble 5: eviction and the count</h2>
+<p>The last bug was in <code>set</code>, in the new-key branch. My first eviction was <code>remove(tail)</code> — list-only, so the dictionary entry and the count were left behind. Then I tried removing the dictionary entry by hand and juggling the count with an if/else.</p>
+<p>The tidy version is: insert the node, add it to the dictionary, <code>count += 1</code>, and then, if <code>count &gt; capacity</code>, evict with <code>removeValue(for: tail.key)</code> — which does list, dictionary and count together. No special cases, and the count ends up exactly at capacity.</p>
+<h2>The concurrency question</h2>
+<p>The original problem also asks for thread safety. My answer, after thinking it through rather than reaching for the newest tool: in a perfect world, an actor — Swift’s latest concurrency model, with strong compiler certainty — but only in an application already built on Swift concurrency. Otherwise an async API forces all consumers to create tasks, likely unstructured ones, losing the structured-concurrency benefit and mixing dispatch queues in a mess.</p>
+<p>So: actor in a concurrency-native app, otherwise a lock. A serial DispatchQueue would work, but it is more powerful than needed for guarding simple properties — a lock is more streamlined. The lock guards the dictionary and the list together, since they must move together.</p>
+<p>That was the one part of the first mock I was genuinely pleased with in hindsight — I had chosen an actor because it felt quick, without comparing it to a lock or addressing that it makes the whole API async. Doing the comparison properly was the senior-level bit.</p>
+<h2>A talking point: sentinel nodes</h2>
+<p>My girlfriend, also a software engineer, described another shape: always having a start node and an end node, with all real nodes between them. That is the sentinel, or dummy-node, pattern. Two dummy nodes that never hold data, so <code>remove</code> and <code>insertAtHead</code> have no empty, single-node, head or tail cases — there is always a neighbour on both sides.</p>
+<p>I stayed with the real head/tail pattern, because I had already got it correct and rebuilding it is what builds fast recognition, and it is the shape interviewers recognise instantly. The sentinel version stays as an interview talking point, and a possible later variation once the head/tail version is solid.</p>
+<h2>Does this transfer, or am I just learning one question?</h2>
+<p>This was my honest worry halfway through: there are a million LeetCode-style questions, so am I just learning one and then forgetting it?</p>
+<p>What I have come to believe is that there are not a million distinct problems — there are about fifteen to twenty patterns that keep recurring, and LRU is one of the big ones. What transfers from it is: dictionary for O(1) lookup, a list for order, one helper reused everywhere, head/tail edge cases, eviction from the tail. That same shape shows up in LFU caches, in ordering problems, in anything where you need fast lookup plus recency.</p>
+<p>You will forget the exact code if you do not touch it again — everyone does. The plan is to rebuild it a few times, not once. Each rebuild is faster, and the pattern sticks. The first pattern takes the longest; the second will be quicker, because you will recognise the pieces.</p>
+<h2>The finished cache</h2>
+<p>After the rebuild, the whole thing passed its tests first time through — capacity 2 with a get counting as a use, capacity 2 with an update making a key most-recent, capacity 1, updating a key not growing <code>count</code>, removing a missing key being a no-op, and <code>init?(capacity: 0)</code> returning nil. On 26 November I had no working function after 34 minutes. A week later, I had the whole cache working.</p>
+<pre><code>final class Node&lt;Key: Hashable, Value&gt; {
+    let key: Key
+    var value: Value
+    var next: Node?
+    var prev: Node?
+
+    init(key: Key, value: Value, next: Node? = nil, prev: Node? = nil) {
+        self.key = key
+        self.value = value
+        self.next = next
+        self.prev = prev
+    }
+}
+
+final class LRUCache&lt;Key: Hashable, Value&gt; {
+    // head = most-recent, tail = least-recent
+    // next walks towards older entries
+    private let capacity: Int
+    private var nodes: [Key: Node&lt;Key, Value&gt;] = [:]
+    private var head: Node&lt;Key, Value&gt;?
+    private var tail: Node&lt;Key, Value&gt;?
+    private(set) var count = 0
+
+    init?(capacity: Int) {
+        if capacity &lt; 1 { return nil }
+        self.capacity = capacity
+    }
+
+    func value(for key: Key) -&gt; Value? {
+        guard let node = nodes[key] else { return nil }
+        remove(node)
+        insertAtHead(node)
+        return node.value
+    }
+
+    func set(_ value: Value, for key: Key) {
+        if let node = nodes[key] {
+            node.value = value
+            remove(node)
+            insertAtHead(node)
+        } else {
+            let node = Node(key: key, value: value)
+            insertAtHead(node)
+            nodes[key] = node
+            count += 1
+            if count &gt; capacity {
+                if let tail { removeValue(for: tail.key) }
+            }
+        }
+    }
+
+    func removeValue(for key: Key) {
+        if let node = nodes[key] {
+            remove(node)
+            count -= 1
+            nodes[key] = nil
+        }
+    }
+
+    // List only — not maintaining nodes or count
+    private func remove(_ node: Node&lt;Key, Value&gt;) {
+        if node.next == nil &amp;&amp; node.prev == nil {
+            tail = nil; head = nil
+        } else if node.next == nil { // tail
+            tail = node.prev
+            node.prev?.next = nil
+        } else if node.prev == nil { // head
+            head = node.next
+            node.next?.prev = nil
+        } else { // middle
+            node.prev?.next = node.next
+            node.next?.prev = node.prev
+        }
+        node.next = nil
+        node.prev = nil
+    }
+
+    // List only — not maintaining nodes or count
+    private func insertAtHead(_ node: Node&lt;Key, Value&gt;) {
+        node.next = nil
+        node.prev = nil
+        if head == nil &amp;&amp; tail == nil {
+            tail = node; head = node
+        } else {
+            head?.prev = node
+            node.next = head
+            head = node
+        }
+    }
+}</code></pre>
+<p>Next steps: add the lock as a separate exercise, then try the sentinel version, then move on to the next pattern — and rebuild this one again in a few weeks, to see how much of it is still there.</p>
+</div></main>
+</body>
+</html>
