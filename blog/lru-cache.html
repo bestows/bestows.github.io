@@ -37,7 +37,8 @@ a { color: inherit; }
 <p>Inserting beyond capacity evicts the least recently used entry. Both getting and setting count as a use — they make that entry most recently used. All operations should be O(1). And it should be safe to call from multiple threads.</p>
 <p>Capacity 2, for example: set A=1, B=2, get A, set C=3 — B is evicted, not A, because A was just used.</p>
 <h2>The design, once I stopped and derived it</h2>
-<p>The first mock went wrong partly because I started coding before the design was locked. The second time round, I derived it from first principles and then rebuilt it from scratch:</p>
+<p>The first mock didn't go wrong because I skipped the design. I did design first — dictionary for lookup, linked list for order. The trouble was that the shortcomings in that design only became visible once I started implementing it: the node didn't carry its key, and my removal code didn't handle the head and tail cases. From there I was bouncing between fixing the design and fixing the code, with pseudocode below and implementation above, and that's when it became a pickle.</p>
+<p>Afterwards, I worked through the design again with Muse, more carefully this time. The structure that came out of that was two helper methods — one to remove a node from the list, one to insert a node at the head — with a strict rule about what they own: the helpers touch the list only, meaning the head and tail references and the neighbouring nodes. The dictionary and the count belong to the public methods, never to the helpers. With that design locked, I then rebuilt the whole cache from scratch a few days later, working only from the design — no copying the earlier code. The design I locked was:</p>
 <ul>
 <li>A dictionary, key to node, for O(1) lookup.</li>
 <li>A doubly-linked list for order. Head is most-recent, tail is least-recent. Evict from the tail only.</li>
