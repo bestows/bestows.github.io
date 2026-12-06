@@ -66,7 +66,7 @@ a { color: inherit; }
 <h2>Stumble 5: the insert-at-head fall-through</h2>
 <p>My first <code>insertAtHead</code> checked for an empty list, set head and tail to the new node — and then fell straight through into the populated-list code, with no else or return. A single node ended up pointing to itself both ways: <code>A.prev = A</code>, <code>A.next = A</code>.</p>
 <p>I also kept putting dictionary and count work inside the helper, and checking emptiness with <code>nodes.count == 0</code> instead of <code>head == nil</code>. The fix was the list-only rule again: check <code>head == nil &amp;&amp; tail == nil</code> for the empty case, else link the old head, and leave the dictionary and count to the public methods.</p>
-<p>I also added a detach step at the top — <code>node.next = nil; node.prev = nil</code> — so the helper does not depend on the caller having detached the node. In this flow it is not strictly necessary, since every node arrives fresh or just out of <code>remove</code>, but it is cheap insurance.</p>
+<p>I originally added a detach step at the top of <code>insertAtHead</code> — <code>node.next = nil; node.prev = nil</code> — so the helper wouldn't depend on the caller having detached the node. Then I realised this ran counter to the previous stumble: it's the same misplaced defensiveness as the guard, just better dressed. The precondition is that the node is not currently in the list, and every caller guarantees it — the node is either fresh, or has just come out of <code>remove</code>, which clears its pointers. If I want that precondition enforced, an assertion in debug builds is the honest tool: it fails loudly if the contract is ever broken, instead of silently repairing a situation that shouldn't exist.</p>
 <h2>Stumble 6: eviction and the count</h2>
 <p>The last bug was in <code>set</code>, in the new-key branch. My first eviction was <code>remove(tail)</code> — list-only, so the dictionary entry and the count were left behind. Then I tried removing the dictionary entry by hand and juggling the count with an if/else.</p>
 <p>The tidy version is: insert the node, add it to the dictionary, <code>count += 1</code>, and then, if <code>count &gt; capacity</code>, evict with <code>removeValue(for: tail.key)</code> — which does list, dictionary and count together. No special cases, and the count ends up exactly at capacity.</p>
@@ -162,8 +162,7 @@ final class LRUCache&lt;Key: Hashable, Value&gt; {
 
     // List only — not maintaining nodes or count
     private func insertAtHead(_ node: Node&lt;Key, Value&gt;) {
-        node.next = nil
-        node.prev = nil
+        // Precondition: node is not in the list
         if head == nil &amp;&amp; tail == nil {
             tail = node; head = node
         } else {
