@@ -21,7 +21,9 @@ a { color: inherit; }
 <main class="container"><div class="main-column">
 <p class="note">Draft — not linked from the home page yet.</p>
 <h1>Learning an LRU cache the hard way</h1>
-<p>I am a senior iOS engineer. I ship apps, I review architecture, I mentor people. And in November 2026 I sat down for a 45-minute mock technical interview, was asked to build a least-recently-used (LRU) cache in Swift, and after 34 minutes of coding I had no working solution.</p>
+<p>I've been a senior iOS engineer for many years now. But experience doesn't exempt you from how interviewing works: sooner or later, someone will sit you down, give you a problem, and judge how you code it live, out loud, against the clock. That pair-programming-under-pressure skill is a specific one, and it's not the same as the skill of shipping software day to day.</p>
+<p>In a world where AI can write a lot of code for you, it feels more important than ever to keep that skill sharp yourself — to still be able to reason from first principles and turn it into working code without a safety net. Muse had just launched in the UK, and I decided to try using its goals feature to work on exactly this: feeling genuinely confident in technical coding interviews. After some discussion about where to begin, the first suggestion was a baseline mock interview — 45 minutes, build a least-recently-used (LRU) cache in Swift.</p>
+<p>In November 2026 I sat down for that mock. After 34 minutes of coding, I had no working solution.</p>
 <p>This is the story of what happened next — the rebuild, the mistakes I kept making, and the patterns that finally stuck. It is not a polished write-up of a finished answer. It is the messy middle, which is where most of the learning actually happened.</p>
 <h2>The problem</h2>
 <p>Build a generic, capacity-bounded, in-memory cache:</p>
